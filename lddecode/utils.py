@@ -756,9 +756,34 @@ def calczc_do(data, _start_offset, target, edge=0, count=16):
         return None
 
     x = start_offset + loc
+
+    # Parabolic sub-sample interpolation using the three samples bracketing
+    # the crossing. For a bandlimited edge (FM-demodulated sync pulse), a
+    # quadratic local model is a better fit than linear between two samples,
+    # giving lower sub-sample jitter and tighter line-lock.
+    # Fit y(t) = A*t^2 + B*t + C through samples at t=-1, 0, +1 (centered on x),
+    # then solve y(t) = target for t in [-1, 0] (crossing is between x-1 and x).
+    if x >= 1 and x + 1 < len(data):
+        y_m = data[x - 1]
+        y_0 = data[x]
+        y_p = data[x + 1]
+        A = 0.5 * (y_m - 2.0 * y_0 + y_p)
+        B = 0.5 * (y_p - y_m)
+        C = y_0 - target
+        disc = B * B - 4.0 * A * C
+        if abs(A) > 1e-12 and disc >= 0.0:
+            sq = np.sqrt(disc)
+            t1 = (-B + sq) / (2.0 * A)
+            t2 = (-B - sq) / (2.0 * A)
+            if -1.0 <= t1 <= 0.0:
+                return x + t1
+            if -1.0 <= t2 <= 0.0:
+                return x + t2
+        # A≈0 → curve is effectively linear through these 3 points, fall through
+
+    # Linear fallback (edge of buffer, or degenerate parabola)
     a = data[x - 1] - target
     b = data[x] - target
-
     if b - a != 0:
         y = -a / (-a + b)
     else:
