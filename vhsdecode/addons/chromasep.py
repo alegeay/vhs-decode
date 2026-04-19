@@ -37,7 +37,7 @@ def soxr_resample(data, input_rate, output_rate, quality="LQ"):
 
 
 class ChromaSepClass:
-    def __init__(self, fs, fsc, logger, quality="QQ"):
+    def __init__(self, fs, fsc, logger, quality="HQ"):
         self.fs = fs
         self.fsc = fsc
         self.quality = quality
