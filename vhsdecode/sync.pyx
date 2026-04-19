@@ -4,7 +4,7 @@ cimport numpy as np
 from libc cimport stdint
 import lddecode.utils as lddu
 
-from libc.math cimport isnan, NAN, round, abs
+from libc.math cimport isnan, NAN, round, abs, sqrt
 from libc.stdlib cimport malloc, free
 
 cdef Py_ssize_t NONE_INT = -1
@@ -141,16 +141,36 @@ cdef double calczc_do(double[::1] data, Py_ssize_t _start_offset, double target,
     cdef Py_ssize_t x = start_offset + loc
     cdef double a = data[x - 1] - target
     cdef double b = data[x] - target
+    cdef double c
+    cdef double A, B, disc, sq, t1, t2, t
     cdef double y
+
+    # Parabolic sub-sample interpolation: fit y(s)=A s^2 + B s + b through
+    # samples at s=-1, 0, +1 (centred on x) with target subtracted, and solve
+    # for the zero. Falls back to linear when x+1 is out of range or the
+    # quadratic is degenerate.
+    if x + 1 < data.shape[0]:
+        c = data[x + 1] - target
+        A = 0.5 * (a + c) - b
+        B = 0.5 * (c - a)
+        disc = B * B - 4.0 * A * b
+        if A != 0.0 and disc >= 0.0:
+            sq = sqrt(disc)
+            t1 = (-B + sq) / (2.0 * A)
+            t2 = (-B - sq) / (2.0 * A)
+            # Zero crossing lies between x-1 and x, so pick the root in [-1, 0].
+            if -1.0 <= t1 <= 0.0:
+                t = t1
+            elif -1.0 <= t2 <= 0.0:
+                t = t2
+            else:
+                t = t1 if c_abs(t1) < c_abs(t2) else t2
+            return x + t
 
     if b - a != 0:
         y = -a / (-a + b)
     else:
-        # print(
-        #     "RuntimeWarning: Div by zero prevented at lddecode/utils.calczc_do()", a, b
-        # )
         y = 0
-
     return x - 1 + y
 
 @cython.boundscheck(False)

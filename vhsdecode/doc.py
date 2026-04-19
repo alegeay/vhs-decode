@@ -6,11 +6,29 @@ import math
 import vhsdecode.formats as vhs_formats
 
 
+# Matched pre-filter width for dropout detection.
+# A boxcar of this length is the optimal linear detector for a sustained
+# envelope dip in additive white noise (the Neyman-Pearson matched filter
+# when the template is a rectangular pulse). Chosen << DOD_MIN_LENGTH so it
+# does not blur the edges of real dropouts, while suppressing single-sample
+# impulse artifacts from FFT-overlap stitching and demodulation noise.
+# Set to 1 to disable.
+DOD_PREFILTER_LEN = 5
+
+
 @dataclass
 class DodOptions:
     dod_threshold_p: float
     dod_threshold_a: float
     dod_hysteresis: float
+
+
+def _prefilter_envelope(env, kernel_len):
+    """Apply the matched boxcar pre-filter to the RF envelope."""
+    if kernel_len <= 1:
+        return env
+    kernel = np.full(kernel_len, 1.0 / kernel_len, dtype=env.dtype)
+    return np.convolve(env, kernel, mode="same")
 
 
 @njit(cache=True)
@@ -62,15 +80,21 @@ def find_dropouts_rf(env, start_rf, end_rf, threshold, hysteresis, merge_thresho
 def detect_dropouts_rf(field, dod_options):
     """Look for dropouts in the input data, based on rf envelope amplitude.
     Uses either an percentage of the frame average rf level, or an absolute value.
-    TODO: A more advanced algorithm with hysteresis etc.
+    A matched boxcar pre-filter is applied to the envelope first to suppress
+    single-sample impulse noise that would otherwise cause spurious short
+    dropouts. See DOD_PREFILTER_LEN.
     """
-    env = field.data["video"]["envelope"]
+    env_raw = field.data["video"]["envelope"]
+    env = _prefilter_envelope(env_raw, DOD_PREFILTER_LEN)
     threshold_p = dod_options.dod_threshold_p
     threshold_abs = dod_options.dod_threshold_a
     hysteresis = dod_options.dod_hysteresis
 
     threshold = 0.0
-    field_average = np.mean(field.data["video"]["envelope"])
+    # Average is taken on the raw envelope so that the threshold calibration
+    # is unchanged by the pre-filter (boxcar preserves the DC level but
+    # slightly compresses the dynamic range at noise scale).
+    field_average = np.mean(env_raw)
     # Store the average for later.
     field.rf.field_averages.rf_level.push(field_average)
     if threshold_abs is not None:
